@@ -1,0 +1,79 @@
+name: Check Slip & Add Rank
+
+on:
+  workflow_dispatch:
+    inputs:
+      userId:
+        description: 'User ID to credit'
+        required: true
+      amount:
+        description: 'Amount to credit'
+        required: true
+      imageUrl:
+        description: 'URL of the slip image'
+        required: true
+
+jobs:
+  verify-slip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.x'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr
+          pip install requests pytesseract pillow discord.py
+
+      - name: Download and Verify Slip
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: 'YOUR_LOG_CHANNEL_ID' # จะมาแก้ทีหลัง
+        run: |
+          # ดาวน์โหลดรูปสลิปจาก URL ที่ส่งมา
+          curl -o slip.jpg "${{ github.event.inputs.imageUrl }}"
+          
+          # อ่านข้อความในรูปสลิป (OCR)
+          pip install pytesseract
+          python3 <<EOF
+          import pytesseract
+          from PIL import Image
+          import os
+          import requests
+          import re
+
+          # อ่านรูปสลิป
+          text = pytesseract.image_to_string(Image.open('slip.jpg'), lang='tha+eng')
+          print(f"Extracted Text:\n{text}")
+          
+          # หาตัวเลขในข้อความ (Regex ค้นหาตัวเลขล้วน)
+          numbers = re.findall(r'\d+', text)
+          target_amount = int("${{ github.event.inputs.amount }}")
+          
+          found_match = False
+          for num in numbers:
+              if int(num) == target_amount:
+                  found_match = True
+                  break
+                  
+          result_msg = f"✅ ยืนยันยอดเงิน {target_amount} บาท เรียบร้อย!" if found_match else f"❌ ไม่พบยอดเงิน {target_amount} บาทในสลิป (ตรวจพบ: {numbers})"
+          print(result_msg)
+          
+          # ส่งแจ้งเตือนกลับ Discord
+          url = f"https://discord.com/api/v9/channels/{os.environ.get('DISCORD_CHANNEL_ID')}/messages"
+          headers = {"Authorization": f"Bot {os.environ.get('DISCORD_BOT_TOKEN')}"}
+          
+          # แทนที่ User ID ด้วย ID จริงที่ได้รับจาก input
+          payload = {"content": f"สลิปของ User ID: ${{{{ github.event.inputs.userId }}}}<br>{result_msg}\\n📎 รูปสลิป: ${{{{ github.event.inputs.imageUrl }}}}" }
+          
+          try:
+              requests.post(url, json=payload, headers=headers)
+          except Exception as e:
+              print(f"Error sending message: {e}")
+          EOF
